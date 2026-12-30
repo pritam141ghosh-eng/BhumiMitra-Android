@@ -3,19 +3,26 @@ package in.bhumimitra.app;
 import android.app.Activity;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsetsController;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
+import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -29,51 +36,60 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONTokener;
+
+import java.util.Locale;
+
 public class MainActivity extends Activity {
 
     private static final String BHUMIMITRA_URL = "https://bhummitra-2026.ai.studio";
     private static final String BANGLAR_URL = "https://banglarbhumi.gov.in";
     private static final int FILE_CHOOSER_REQ = 1001;
 
+    private LinearLayout root;
     private WebView appWebView;
     private WebView banglarWebView;
     private ProgressBar progressBar;
+    private TextView btnCapture;
+    private View divider;
+    private LinearLayout bottomBar;
     private TextView tabHome;
     private TextView tabBanglar;
+    private TextView btnBack;
+    private TextView btnReload;
+
     private boolean showingBanglar = false;
     private boolean banglarLoaded = false;
+    private boolean isLightMode = false;
     private ValueCallback<Uri[]> uploadCallback;
 
-    private int colorIndigo;
-    private int colorGold;
+    private int colorBg;
+    private int colorAccent;
     private int colorInactive;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        colorIndigo = Color.parseColor("#1E1B4B");
-        colorGold = Color.parseColor("#F5C542");
+        colorBg = Color.parseColor("#1E1B4B");
+        colorAccent = Color.parseColor("#F5C542");
         colorInactive = Color.parseColor("#CBD5E1");
 
-        getWindow().setStatusBarColor(colorIndigo);
-        getWindow().setNavigationBarColor(colorIndigo);
-
-        LinearLayout root = new LinearLayout(this);
+        root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(colorIndigo);
 
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(100);
-        progressBar.setProgressTintList(ColorStateList.valueOf(colorGold));
         progressBar.setVisibility(View.GONE);
         root.addView(progressBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
 
         FrameLayout container = new FrameLayout(this);
         appWebView = createWebView(false);
+        appWebView.addJavascriptInterface(new NativeBridge(), "BhumiMitraNative");
         banglarWebView = createWebView(true);
         banglarWebView.setVisibility(View.GONE);
+
         container.addView(appWebView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         container.addView(banglarWebView, new FrameLayout.LayoutParams(
@@ -82,20 +98,29 @@ public class MainActivity extends Activity {
         root.addView(container, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        View divider = new View(this);
-        divider.setBackgroundColor(Color.parseColor("#312E81"));
+        btnCapture = new TextView(this);
+        btnCapture.setText("তথ্য কপি করে BhumiMitra-তে আনুন");
+        btnCapture.setTextColor(Color.parseColor("#1E1B4B"));
+        btnCapture.setBackgroundColor(Color.parseColor("#F5C542"));
+        btnCapture.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        btnCapture.setTypeface(null, Typeface.BOLD);
+        btnCapture.setGravity(Gravity.CENTER);
+        btnCapture.setVisibility(View.GONE);
+        root.addView(btnCapture, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+
+        divider = new View(this);
         root.addView(divider, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
-        LinearLayout bottomBar = new LinearLayout(this);
+        bottomBar = new LinearLayout(this);
         bottomBar.setOrientation(LinearLayout.HORIZONTAL);
-        bottomBar.setBackgroundColor(colorIndigo);
         bottomBar.setGravity(Gravity.CENTER_VERTICAL);
 
         tabHome = makeBarButton("BhumiMitra", 13);
         tabBanglar = makeBarButton("BanglarBhumi", 13);
-        TextView btnBack = makeBarButton("←", 18);
-        TextView btnReload = makeBarButton("↻", 18);
+        btnBack = makeBarButton("←", 18);
+        btnReload = makeBarButton("↻", 18);
 
         bottomBar.addView(tabHome, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.3f));
         bottomBar.addView(tabBanglar, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.4f));
@@ -103,25 +128,26 @@ public class MainActivity extends Activity {
         bottomBar.addView(btnReload, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.6f));
 
         root.addView(bottomBar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(50)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
 
         setContentView(root);
 
         tabHome.setOnClickListener(v -> switchTab(false, null));
         tabBanglar.setOnClickListener(v -> switchTab(true, null));
+        btnCapture.setOnClickListener(v -> captureBanglarRecord());
         btnBack.setOnClickListener(v -> onBackPressed());
         btnReload.setOnClickListener(v -> {
             WebView active = showingBanglar ? banglarWebView : appWebView;
             active.reload();
         });
 
+        applyChromeColors();
         appWebView.loadUrl(BHUMIMITRA_URL);
-        updateTabStyles();
     }
 
     private WebView createWebView(final boolean isBanglar) {
         WebView wv = new WebView(this);
-        wv.setBackgroundColor(Color.WHITE);
+        wv.setBackgroundColor(isBanglar ? Color.WHITE : colorBg);
         WebSettings s = wv.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -144,7 +170,7 @@ public class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 String url = uri.toString();
-                String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase() : "";
+                String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
                 if (!scheme.equals("http") && !scheme.equals("https")) {
                     try {
                         startActivity(new Intent(Intent.ACTION_VIEW, uri));
@@ -152,7 +178,7 @@ public class MainActivity extends Activity {
                     }
                     return true;
                 }
-                if (!isBanglar && url.toLowerCase().contains("banglarbhumi.gov.in")) {
+                if (!isBanglar && url.toLowerCase(Locale.ROOT).contains("banglarbhumi.gov.in")) {
                     switchTab(true, url);
                     return true;
                 }
@@ -224,10 +250,58 @@ public class MainActivity extends Activity {
         return wv;
     }
 
+    private void captureBanglarRecord() {
+        String js = "(function(){"
+                + "var parts=[];"
+                + "function collect(doc){"
+                + "  try{"
+                + "    var txt=(doc.body&&doc.body.innerText)?doc.body.innerText.trim():'';"
+                + "    if(txt.length>0){parts.push(txt.replace(/\\n{3,}/g,'\\n\\n'));}"
+                + "    var frames=doc.querySelectorAll('iframe,frame');"
+                + "    for(var i=0;i<frames.length;i++){"
+                + "      try{if(frames[i].contentDocument){collect(frames[i].contentDocument);}}catch(e){}"
+                + "    }"
+                + "  }catch(e){}"
+                + "}"
+                + "collect(document);"
+                + "return parts.join('\\n\\n').trim();"
+                + "})()";
+
+        banglarWebView.evaluateJavascript(js, value -> {
+            String text = "";
+            if (value != null && !value.equals("null")) {
+                try {
+                    Object parsed = new JSONTokener(value).nextValue();
+                    if (parsed instanceof String) {
+                        text = ((String) parsed).trim();
+                    }
+                } catch (Exception e) {
+                    text = value;
+                }
+            }
+            if (text.length() < 10) {
+                Toast.makeText(MainActivity.this,
+                        "এই পেজে কোনো তথ্য পাওয়া যায়নি। আগে BanglarBhumi-তে দাগ বা খতিয়ান সার্চ করুন।",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                ClipData clip = ClipData.newPlainText("BanglarBhumiRecord", text);
+                cm.setPrimaryClip(clip);
+            }
+            switchTab(false, null);
+            Toast.makeText(MainActivity.this,
+                    "তথ্য কপি হয়েছে! এখন 'তথ্য পেস্ট বা এন্ট্রি করুন'-এ পেস্ট করুন।",
+                    Toast.LENGTH_LONG).show();
+        });
+    }
+
     private void switchTab(boolean showBanglar, String customUrl) {
         showingBanglar = showBanglar;
         appWebView.setVisibility(showBanglar ? View.GONE : View.VISIBLE);
         banglarWebView.setVisibility(showBanglar ? View.VISIBLE : View.GONE);
+        btnCapture.setVisibility(showBanglar ? View.VISIBLE : View.GONE);
         progressBar.setVisibility(View.GONE);
         if (showBanglar) {
             if (customUrl != null && !customUrl.isEmpty()) {
@@ -241,11 +315,80 @@ public class MainActivity extends Activity {
         updateTabStyles();
     }
 
+    private void applyChromeColors() {
+        colorInactive = isLightMode ? Color.parseColor("#475569") : Color.parseColor("#CBD5E1");
+        root.setBackgroundColor(colorBg);
+        bottomBar.setBackgroundColor(colorBg);
+        appWebView.setBackgroundColor(colorBg);
+        divider.setBackgroundColor(isLightMode ? Color.parseColor("#CBD5E1") : Color.parseColor("#312E81"));
+        progressBar.setProgressTintList(ColorStateList.valueOf(colorAccent));
+
+        Window window = getWindow();
+        window.setStatusBarColor(colorBg);
+        window.setNavigationBarColor(colorBg);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                controller.setSystemBarsAppearance(isLightMode ? mask : 0, mask);
+            }
+        } else {
+            int flags = window.getDecorView().getSystemUiVisibility();
+            if (isLightMode) {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
+            } else {
+                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
+            }
+            window.getDecorView().setSystemUiVisibility(flags);
+        }
+
+        btnBack.setTextColor(colorInactive);
+        btnReload.setTextColor(colorInactive);
+        updateTabStyles();
+    }
+
     private void updateTabStyles() {
-        tabHome.setTextColor(showingBanglar ? colorInactive : colorGold);
+        tabHome.setTextColor(showingBanglar ? colorInactive : colorAccent);
         tabHome.setTypeface(null, showingBanglar ? Typeface.NORMAL : Typeface.BOLD);
-        tabBanglar.setTextColor(showingBanglar ? colorGold : colorInactive);
+        tabBanglar.setTextColor(showingBanglar ? colorAccent : colorInactive);
         tabBanglar.setTypeface(null, showingBanglar ? Typeface.BOLD : Typeface.NORMAL);
+    }
+
+    private class NativeBridge {
+        @JavascriptInterface
+        public void setTheme(final String bgHex, final String accentHex, final boolean isLight) {
+            runOnUiThread(() -> {
+                try {
+                    if (bgHex != null && !bgHex.isEmpty()) {
+                        colorBg = Color.parseColor(bgHex);
+                    }
+                    if (accentHex != null && !accentHex.isEmpty()) {
+                        colorAccent = Color.parseColor(accentHex);
+                    }
+                    isLightMode = isLight;
+                    applyChromeColors();
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openBanglarBhumi(final String url) {
+            runOnUiThread(() -> {
+                if (url != null && (url.startsWith("https://") || url.startsWith("http://"))) {
+                    switchTab(true, url);
+                } else {
+                    switchTab(true, null);
+                }
+            });
+        }
     }
 
     private TextView makeBarButton(String text, float sizeSp) {
